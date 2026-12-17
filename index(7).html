@@ -227,6 +227,18 @@ button.item:hover { border-color: var(--glow); }
   .brand { animation: flick 6s infinite; }
   @keyframes flick { 0%, 94%, 100% { opacity: 1; } 95% { opacity: .78; } 96.5% { opacity: 1; } 98% { opacity: .86; } }
 }
+
+.ic { position: relative; background: none; border: 2px solid var(--line); padding: 2px 10px; cursor: pointer; font-size: 24px; line-height: 1.1; }
+.ic:hover, .ic[aria-current="page"] { border-color: var(--glow); }
+.ic { color: var(--glow); }
+.ic svg { display: block; width: 24px; height: 24px; filter: drop-shadow(0 0 4px rgba(var(--glow-rgb),.6)); }
+.ic .cnt { position: absolute; top: -8px; right: -8px; background: var(--alert); color: var(--bg); font-size: 16px; padding: 0 5px; }
+.wheel { width: 180px; height: 180px; border-radius: 50%; cursor: crosshair; touch-action: none; background: radial-gradient(circle, #fff, transparent 70%), conic-gradient(red, yellow, lime, cyan, blue, magenta, red); border: 2px solid var(--line); }
+.dmbar { display: flex; gap: 6px; flex-wrap: wrap; }
+.dmtext { white-space: pre-wrap; overflow-wrap: anywhere; }
+.dmtext blockquote { margin: 4px 0; padding: 4px 10px; border-left: 3px solid var(--line); color: var(--dim); }
+.dmtext a { color: var(--cyan); }
+.dmimg { max-width: min(100%, 420px); display: block; }
 </style>
 </head>
 <body>
@@ -237,7 +249,7 @@ button.item:hover { border-color: var(--glow); }
 <script type="module">
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
-import { getFirestore, collection, doc, onSnapshot, query, orderBy, where, limit, writeBatch, runTransaction, serverTimestamp, increment, setDoc, updateDoc, getDocs, Timestamp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import { getFirestore, collection, doc, onSnapshot, query, orderBy, where, limit, writeBatch, runTransaction, serverTimestamp, increment, setDoc, updateDoc, getDocs, getDoc, Timestamp, deleteDoc } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
 /* ============ Firebase web config for the vee-forums project ============ */
 const firebaseConfig = {
@@ -288,8 +300,32 @@ const EMO_GH = 'https://api.github.com/repos/Joeclickavit/retroemojis/git/trees/
 const EMO_API = 'https://data.jsdelivr.com/v1/packages/gh/Joeclickavit/retroemojis@main?structure=flat';
 const THEMES = [['green', 'Green terminal'], ['bw', 'Black & white'], ['blue', 'Blue & black'], ['purple', 'Purple'], ['fun', 'Cool theme']];
 function getTheme() { try { return localStorage.getItem('vee-theme') || 'green'; } catch (e) { return 'green'; } }
-function applyTheme(t) { if (t === 'green') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', t); }
+function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { return null; } return true; }
+const THEME_VARS = ['--bg', '--bar', '--row', '--row-hi', '--glow', '--dim', '--line', '--glow-rgb'];
+function hslRgb(h, s, l) { const a = s * Math.min(l, 1 - l), f = n => { const k = (n + h / 30) % 12; return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))); }; return [f(0), f(8), f(4)]; }
+function applyTheme(t) {
+  const root = document.documentElement;
+  THEME_VARS.forEach(v => root.style.removeProperty(v));
+  if (t === 'green' || t === 'custom') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', t);
+  if (t !== 'custom') return;
+  const h = Number(store('vee-hue')) || 0, sat = Number(store('vee-sat') ?? 0.9);
+  const c = (sm, l) => 'rgb(' + hslRgb(h, sat * sm, l).join(',') + ')';
+  [c(1, .04), c(1, .09), c(1, .11), c(1, .18), c(1, .78), c(.6, .6), c(.7, .28), hslRgb(h, sat, .78).join(',')].forEach((v, i) => root.style.setProperty(THEME_VARS[i], v));
+}
+function applyBg() {
+  const url = store('vee-bg'), st = document.body.style;
+  st.backgroundImage = url ? `linear-gradient(rgba(0,0,0,.55),rgba(0,0,0,.55)), url("${url}")` : '';
+  st.backgroundSize = url ? 'cover' : '';
+  st.backgroundPosition = url ? 'center' : '';
+}
+function pickHue(e, el) {
+  const r = el.getBoundingClientRect(), x = e.clientX - r.left - r.width / 2, y = e.clientY - r.top - r.height / 2;
+  store('vee-hue', Math.round((Math.atan2(x, -y) * 180 / Math.PI + 360) % 360));
+  store('vee-sat', Math.min(1, Math.hypot(x, y) / (r.width / 2)).toFixed(2));
+  store('vee-theme', 'custom'); applyTheme('custom');
+}
 applyTheme(getTheme());
+applyBg();
 
 const $app = document.getElementById('app');
 const $pop = document.getElementById('popup');
@@ -329,11 +365,11 @@ const emailFor = name => name.toLowerCase() + EMAIL_DOMAIN;
 const G = {
   emoMap: {}, emoList: [], prof: null,
   user: null, me: null, meLoaded: false, users: {}, threads: [], replies: [], repFor: null,
-  reports: [], modLog: [], warnReqs: [], apps: {}, boards: [], appeals: [], filterWords: [], myAppeal: null, realNames: {}, settings: { showRealNames: false, nameResetAt: 0 }, myReal: null, myRealLoaded: false, realSkip: false, memberKey: null, ready: { users: false, threads: false },
-  alertsInit: false, prevReports: 0, prevPending: 0, prevReqs: 0, prevAppeals: 0, prevNames: 0, purged: false, err: null
+  reports: [], modLog: [], warnReqs: [], apps: {}, boards: [], appeals: [], filterWords: [], myAppeal: null, realNames: {}, settings: { showRealNames: false, nameResetAt: 0 }, myReal: null, myRealLoaded: false, realSkip: false, memberKey: null, convos: [], msgs: [], msgFor: null, profiles: {}, locks: {}, dmReports: [], convosReady: false, ready: { users: false, threads: false },
+  alertsInit: false, resetReqs: [], myReset: null, prevResets: 0, prevReports: 0, prevPending: 0, prevReqs: 0, prevAppeals: 0, prevNames: 0, purged: false, err: null
 };
 const ui = { profileUid: null, back: null, view: 'home', section: null, threadId: null, composing: false, mode: 'login', layout: 'catalog', staffTab: 'reports', busy: false };
-const pending = { post: null, reply: null, pfp: null };
+const pending = { post: null, reply: null, pfp: null, dm: null, bg: null };
 const PFP_PX = 512, PFP_CHARS = 300000; // any file under 2 MB is accepted, then shrunk so it fits in the users list
 let queue = [];
 let M = null; // open modal state
@@ -356,7 +392,8 @@ const getErr = e => (e && e.code) ? e.code : String(e);
 /* real names: admins always see them; everyone else only when an admin turns the setting on */
 function nameVoid(r) { return !r || r.status === 'denied' || (G.settings.nameResetAt > 0 && ms(r.updatedAt) < G.settings.nameResetAt); }
 const canSeeReal = () => isAdmin() || !!G.settings.showRealNames;
-const realOf = uid => { if (!canSeeReal()) return ''; const r = G.realNames[uid] || (G.user && uid === G.user.uid ? G.myReal : null); return r && r.name && !nameVoid(r) ? r.name : ''; };
+const lockOf = uid => G.locks[uid] ? G.locks[uid].name : '';
+const realOf = uid => { if (!canSeeReal()) return ''; if (lockOf(uid)) return lockOf(uid); const r = G.realNames[uid] || (G.user && uid === G.user.uid ? G.myReal : null); return r && r.name && !nameVoid(r) ? r.name : ''; };
 const pendingNames = () => Object.values(G.realNames).filter(r => r.status === 'pending' && !nameVoid(r) && userOf(r.id) && userOf(r.id).status === 'approved').sort((a, b) => ms(a.updatedAt) - ms(b.updatedAt));
 const realTip = uid => { const n = realOf(uid); return n ? ` title="Real name: ${esc(n)}"` : ''; };
 
@@ -372,10 +409,11 @@ function av(uid, size, nameFallback) {
   return `<span class="av${banned ? ' gl' : ''}" style="--s:${size || 40}px"><b aria-hidden="true">${esc(name.charAt(0).toUpperCase())}</b><img src="${esc(src)}" alt="" onerror="this.remove()"></span>`;
 }
 function badge(role) { return ROLE_LABEL[role] ? `<span class="tag ${role}">${ROLE_LABEL[role]}</span>` : ''; }
+const lvTag = uid => { const p = G.profiles[uid]; return p ? `<span class="tag dim">LV ${Number(p.level) || 0}</span>` : ''; };
 function nameHTML(uid, fallback, link) {
   const u = userOf(uid) || (G.me && G.me.id === uid ? G.me : null);
   const nm = `<span class="nm"${realTip(uid)}>${esc((u && u.username) || fallback || 'unknown')}</span>`;
-  return (link ? `<button type="button" class="nmbtn" data-action="viewuser" data-uid="${esc(uid)}">${nm}</button>` : nm) + `${u ? badge(u.role) : ''}${u && u.status === 'banned' ? '<span class="tag admin">BANNED</span>' : ''}`;
+  return (link ? `<button type="button" class="nmbtn" data-action="viewuser" data-uid="${esc(uid)}">${nm}</button>` : nm) + lvTag(uid) + `${u ? badge(u.role) : ''}${u && u.status === 'banned' ? '<span class="tag admin">BANNED</span>' : ''}`;
 }
 function emoText(h) {
   return h.replace(/:([A-Za-z0-9_-]{1,40}):/g, (m, n) => {
@@ -478,14 +516,14 @@ const imgPicker = kind => `<div class="row"><label class="btn sm ghost" for="img
 
 /* ---------- listeners ---------- */
 function onErr(name) { return e => { console.error(name, e); if (getErr(e) === 'permission-denied') G.err = 'permission'; softRender(); }; }
-function stopMember() { unsubs.forEach(u => { try { u(); } catch (e) {} }); unsubs = []; G.users = {}; G.threads = []; G.reports = []; G.modLog = []; G.warnReqs = []; G.apps = {}; G.boards = []; G.appeals = []; G.filterWords = []; G.realNames = {}; G.settings = { showRealNames: false, nameResetAt: 0 }; if (unsubReal) { unsubReal(); unsubReal = null; } RULES = DEFAULT_RULES.slice(); G.ready = { users: false, threads: false }; G.alertsInit = false; stopReplies(); }
+function stopMember() { unsubs.forEach(u => { try { u(); } catch (e) {} }); unsubs = []; G.users = {}; G.threads = []; G.reports = []; G.modLog = []; G.warnReqs = []; G.apps = {}; G.boards = []; G.appeals = []; G.filterWords = []; G.realNames = {}; G.convos = []; G.profiles = {}; G.locks = {}; G.dmReports = []; G.resetReqs = []; G.convosReady = false; stopMsgs(); if (unsubLocks) { unsubLocks(); unsubLocks = null; } lockKey = null; G.settings = { showRealNames: false, nameResetAt: 0 }; if (unsubReal) { unsubReal(); unsubReal = null; } RULES = DEFAULT_RULES.slice(); G.ready = { users: false, threads: false }; G.alertsInit = false; stopReplies(); }
 function stopReplies() { if (unsubReplies) { unsubReplies(); unsubReplies = null; } G.replies = []; G.repFor = null; }
 function snapData(d) { return { id: d.id, ...d.data({ serverTimestamps: 'estimate' }) }; }
 function startMember() {
   const uid = G.user.uid;
   unsubs.push(onSnapshot(collection(db, 'users'), s => { G.users = {}; s.forEach(d => { G.users[d.id] = snapData(d); }); G.ready.users = true; staffAlerts(); softRender(); }, onErr('users')));
   unsubs.push(onSnapshot(query(collection(db, 'threads'), where('createdAt', '>=', Timestamp.fromMillis(monthStartMs())), orderBy('createdAt', 'desc')),
-    s => { G.threads = s.docs.map(snapData); G.ready.threads = true; softRender(); }, onErr('threads')));
+    s => { G.threads = s.docs.map(snapData); G.ready.threads = true; baselineSeen(); softRender(); }, onErr('threads')));
   unsubs.push(onSnapshot(query(collection(db, 'warnings'), where('targetUid', '==', uid), where('seen', '==', false)), s => {
     s.docChanges().forEach(ch => {
       if (ch.type !== 'added') return;
@@ -506,8 +544,18 @@ function startMember() {
   unsubs.push(onSnapshot(doc(db, 'config', 'settings'), s => {
     const sd = s.exists() ? s.data({ serverTimestamps: 'estimate' }) : {};
     G.settings = { showRealNames: !!sd.showRealNames, nameResetAt: sd.nameResetAt ? ms(sd.nameResetAt) : 0 };
-    syncReal(); checkRealPrompt(); softRender();
+    syncReal(); syncLocks(); checkRealPrompt(); softRender();
   }, onErr('settings')));
+  const quiet = name => e => console.error(name, e);   // new collections: a missing rule must not break the forum
+  unsubs.push(onSnapshot(query(collection(db, 'conversations'), where('participants', 'array-contains', uid)), s => {
+    const list = s.docs.map(snapData).sort((a, b) => ms(b.updatedAt) - ms(a.updatedAt));
+    if (G.convosReady) list.forEach(c => { const old = G.convos.find(x => x.id === c.id); if (c.lastBy !== uid && (!old || ms(c.updatedAt) > ms(old.updatedAt)) && !(ui.view === 'convo' && ui.convoId === c.id)) pop('New message', (c.lastByName || 'Someone') + ' sent you a message: ' + c.title); });
+    G.convos = list; G.convosReady = true; softRender();
+  }, quiet('conversations')));
+  unsubs.push(onSnapshot(collection(db, 'profiles'), s => { G.profiles = {}; s.forEach(d => { G.profiles[d.id] = snapData(d); }); softRender(); }, quiet('profiles')));
+  if (isMod()) unsubs.push(onSnapshot(query(collection(db, 'dmReports'), limit(100)), s => { G.dmReports = s.docs.map(snapData); softRender(); }, quiet('dmReports')));
+  syncLocks();
+  publishProfile();
   if (isMod()) {
     unsubs.push(onSnapshot(query(collection(db, 'reports'), orderBy('createdAt', 'desc'), limit(100)), s => { G.reports = s.docs.map(snapData); staffAlerts(); softRender(); }, onErr('reports')));
     unsubs.push(onSnapshot(query(collection(db, 'modLog'), orderBy('createdAt', 'desc'), limit(100)), s => { G.modLog = s.docs.map(snapData); softRender(); }, onErr('modLog')));
@@ -518,6 +566,159 @@ function startMember() {
     unsubs.push(onSnapshot(collection(db, 'applications'), s => { G.apps = {}; s.forEach(d => { G.apps[d.id] = snapData(d); }); softRender(); }, onErr('applications')));
     if (!G.purged) { G.purged = true; purgeOld().catch(() => {}); setTimeout(() => tidy().catch(() => {}), 8000); }
   }
+  if (isOwnerTier()) unsubs.push(onSnapshot(query(collection(db, 'resetRequests'), orderBy('createdAt', 'desc'), limit(50)), s => { G.resetReqs = s.docs.map(snapData); staffAlerts(); softRender(); }, e => console.error('resetRequests', e)));
+}
+let unsubLocks = null, lockKey = null, unsubMsgs = null;
+function stopMsgs() { if (unsubMsgs) { unsubMsgs(); unsubMsgs = null; } G.msgs = []; G.msgFor = null; }
+function syncLocks() {
+  if (!isApproved()) return;
+  const all = canSeeReal(), key = all ? 'all' : 'mine';
+  if (key === lockKey) return;
+  if (unsubLocks) unsubLocks();
+  lockKey = key; G.locks = {};
+  const fail = e => console.error('nameLocks', e);
+  unsubLocks = all
+    ? onSnapshot(collection(db, 'nameLocks'), s => { G.locks = {}; s.forEach(d => { G.locks[d.id] = snapData(d); }); softRender(); }, fail)
+    : onSnapshot(doc(db, 'nameLocks', G.user.uid), s => { G.locks = s.exists() ? { [G.user.uid]: snapData(s) } : {}; softRender(); }, fail);
+}
+function ensureMsgs() {
+  if (ui.view !== 'convo') { if (G.msgFor) stopMsgs(); return; }
+  if (G.msgFor !== ui.convoId) {
+    stopMsgs(); G.msgFor = ui.convoId;
+    unsubMsgs = onSnapshot(query(collection(db, 'conversations', ui.convoId, 'messages'), orderBy('createdAt', 'asc')), s => { G.msgs = s.docs.map(snapData); softRender(); }, e => console.error('messages', e));
+  }
+  markRead(ui.convoId);
+}
+
+/* ---------- Astro's Dreamland stats (same browser storage when opened from Astro's) ---------- */
+function astroStats() {
+  let st = null; try { st = JSON.parse(store('astro_stats')); } catch (e) {}
+  if (!st && store('astro_level') === null) return null;
+  return { level: Math.floor(Number(store('astro_level')) || 0), achievements: st && Array.isArray(st.done) ? st.done.length : 0, played: Math.floor(Number(st && st.plays) || 0) };
+}
+let lastProfile = '';
+async function publishProfile() {
+  const a = astroStats(); if (!a || !isApproved()) return;
+  const key = G.user.uid + JSON.stringify(a); if (key === lastProfile) return;
+  lastProfile = key;
+  try { await setDoc(doc(db, 'profiles', G.user.uid), a); } catch (e) { console.error('profile', e); }
+}
+setInterval(publishProfile, 30000);
+function astroStatsHTML(uid) {
+  const p = G.profiles[uid];
+  if (!p) return '<div class="fine">No Astro\'s Dreamland stats yet. Open the forum from inside Astro\'s to sync them.</div>';
+  const stat = (k, v) => `<div class="stat"><span class="label">${k}</span><span class="sv">${Number(v) || 0}</span></div>`;
+  return `<span class="label">Astro's Dreamland</span><div class="stats">${stat('Level', p.level)}${stat('Achievements', p.achievements)}${stat('Games played', p.played)}</div>`;
+}
+
+/* ---------- notifications ---------- */
+const seenKey = () => 'vee-seen-' + G.user.uid;
+function seen() { try { return JSON.parse(store(seenKey())) || {}; } catch (e) { return {}; } }
+function setSeen(id, n) { const v = seen(); if (v[id] === n) return; v[id] = n; store(seenKey(), JSON.stringify(v)); }
+function baselineSeen() {
+  const v = seen();
+  G.threads.filter(t => t.authorUid === G.user.uid).forEach(t => { if (v[t.id] === undefined) setSeen(t.id, t.replyCount || 0); });
+  if (ui.view === 'thread') { const t = findThread(ui.threadId); if (t && t.authorUid === G.user.uid) setSeen(t.id, t.replyCount || 0); }
+}
+const unreadConvos = () => G.convos.filter(c => c.lastBy !== G.user.uid && ms(c.updatedAt) > ms((c.readBy || {})[G.user.uid] || 0));
+function alertList() {
+  const v = seen();
+  const replies = G.threads.filter(t => t.authorUid === G.user.uid && (t.replyCount || 0) > (v[t.id] || 0))
+    .map(t => ({ action: 'open', id: t.id, text: `${t.replyCount - (v[t.id] || 0)} new replies on "${t.title}"` }));
+  const resets = isOwnerTier() ? pendingResets().map(r => ({ action: 'resetgo', id: r.id, text: `${r.username} asked for a password reset` })) : [];
+  return resets.concat(unreadConvos().map(c => ({ action: 'convo', id: c.id, text: `New message from ${c.lastByName}: ${c.title}` }))).concat(replies);
+}
+function alertsHTML() {
+  const l = alertList();
+  return `<h1 class="h1">Notifications</h1>${l.length ? l.map(x => `<button type="button" class="item" data-action="${x.action}" data-id="${esc(x.id)}">${esc(x.text)}</button>`).join('') : '<div class="empty">Nothing new.</div>'}`;
+}
+
+/* ---------- direct messages ---------- */
+async function markRead(id) {
+  const c = G.convos.find(x => x.id === id);
+  if (!c || !unreadConvos().includes(c)) return;
+  try { await updateDoc(doc(db, 'conversations', id), { ['readBy.' + G.user.uid]: serverTimestamp() }); } catch (e) { console.error('read', e); }
+}
+function bb(t) {
+  return fmt(t)
+    .replace(/\[b\]([\s\S]*?)\[\/b\]/g, '<b>$1</b>')
+    .replace(/\[i\]([\s\S]*?)\[\/i\]/g, '<i>$1</i>')
+    .replace(/\[quote\]([\s\S]*?)\[\/quote\]/g, '<blockquote>$1</blockquote>')
+    .replace(/\[url\](https?:\/\/[^\s\[<"]+)\[\/url\]/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
+}
+const editor = () => `<div class="dmbar">${[['b', 'B'], ['i', 'I'], ['quote', 'Quote'], ['url', 'Link']].map(t => `<button type="button" class="btn sm ghost" data-action="bbcode" data-tag="${t[0]}">${t[1]}</button>`).join('')}</div>
+  <textarea id="dm-text" maxlength="2000" required></textarea>${emojiPicker('dm-text')}${imgPicker('dm')}`;
+function inboxHTML() {
+  const unread = unreadConvos();
+  return `<h1 class="h1">Direct messages</h1><form class="form" data-form="dmnew" autocomplete="off"><span class="label">Start a conversation</span>
+    <label class="l" for="dm-to">Recipients</label><input id="dm-to" type="text" maxlength="160" required value="${esc(ui.dmTo || '')}"><span class="fine">You may enter multiple names here, separated by commas.</span>
+    <label class="l" for="dm-title">Title</label><input id="dm-title" type="text" maxlength="80" required placeholder="Title...">
+    ${editor()}<div class="row"><button class="btn" type="submit" ${isTimedOut() ? 'disabled' : ''}>Start conversation</button></div></form>
+    <span class="label">Your conversations</span>${G.convos.length ? G.convos.map(c => `<button type="button" class="item" data-action="convo" data-id="${c.id}"><div class="row"><span class="h2">${esc(c.title)}</span>${unread.includes(c) ? '<span class="tag admin">NEW</span>' : ''}<span class="fine">${c.participants.map(p => esc(userOf(p) ? userOf(p).username : '?')).join(', ')} · ${ago(ms(c.updatedAt))}</span></div></button>`).join('') : '<div class="empty">No messages yet.</div>'}`;
+}
+function convoHTML() {
+  const c = G.convos.find(x => x.id === ui.convoId);
+  const back = '<div class="row"><button type="button" class="btn sm ghost" data-action="inbox">&lt; Messages</button></div>';
+  if (!c) return back + '<div class="empty">Loading conversation...</div>';
+  return back + `<h1 class="h1">${esc(c.title)}</h1><div class="row">${c.participants.map(p => nameHTML(p, 'unknown', true)).join(' ')}</div>` +
+    G.msgs.map(m => `<div class="item"><div class="row">${av(m.authorUid, 32)}${nameHTML(m.authorUid, m.authorName)}<span class="fine">${ago(ms(m.createdAt))}</span>${m.authorUid !== G.user.uid ? `<button type="button" class="btn sm ghost" data-action="dmreport" data-id="${m.id}">Report</button>` : ''}</div><div class="dmtext">${bb(m.text)}</div>${safeImg(m.image) ? `<img class="dmimg" src="${m.image}" alt="Attached image">` : ''}</div>`).join('') +
+    `<form class="form" data-form="dmreply"><label class="l" for="dm-text">Reply</label>${editor()}<div class="row"><button class="btn" type="submit" ${isTimedOut() ? 'disabled' : ''}>Send</button></div></form>`;
+}
+const newMessage = (text, image) => ({ authorUid: G.user.uid, authorName: G.me.username, text, image: image || null, createdAt: serverTimestamp() });
+function openConvo(id) { ui.convoId = id; go('convo'); }
+async function sendDM(isNew) {
+  if (isTimedOut() || ui.busy) return;
+  const text = document.getElementById('dm-text').value.trim(); if (!text) return;
+  ui.busy = true;
+  try {
+    const b = writeBatch(db);
+    let id = ui.convoId;
+    if (isNew) {
+      const names = document.getElementById('dm-to').value.split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+      const title = document.getElementById('dm-title').value.trim();
+      const found = [];
+      for (const n of names) {
+        const u = Object.values(G.users).find(x => x.status === 'approved' && x.username.toLowerCase() === n);
+        if (!u) { pop('Unknown name', 'No member called ' + n + '.', 'bad'); return; }
+        if (u.id !== G.user.uid && !found.includes(u.id)) found.push(u.id);
+      }
+      if (!found.length || found.length > 9 || !title) { pop('Check the form', 'Add 1 to 9 other members and a title.', 'bad'); return; }
+      const ref = doc(collection(db, 'conversations'));
+      id = ref.id;
+      b.set(ref, { title, participants: [G.user.uid, ...found], createdBy: G.user.uid, updatedAt: serverTimestamp(), lastBy: G.user.uid, lastByName: G.me.username, readBy: { [G.user.uid]: serverTimestamp() } });
+    } else {
+      b.update(doc(db, 'conversations', id), { updatedAt: serverTimestamp(), lastBy: G.user.uid, lastByName: G.me.username, ['readBy.' + G.user.uid]: serverTimestamp() });
+    }
+    b.set(doc(collection(db, 'conversations', id, 'messages')), newMessage(text, pending.dm));
+    await b.commit();
+    ui.dmTo = ''; pending.dm = null;
+    openConvo(id);
+  } catch (e) { pop('Could not send', 'Something went wrong (' + getErr(e) + ').', 'bad'); }
+  finally { ui.busy = false; }
+}
+async function reportDM(mid) {
+  const m = G.msgs.find(x => x.id === mid); if (!m) return;
+  try {
+    await setDoc(doc(db, 'dmReports', G.user.uid + '_' + mid), { reporterUid: G.user.uid, reporterName: G.me.username, targetUid: m.authorUid, targetName: m.authorName, excerpt: m.text.slice(0, 500), createdAt: serverTimestamp() });
+    pop('Reported', 'Staff can now see that message.');
+  } catch (e) { pop('Could not report', getErr(e), 'bad'); }
+}
+function dmReportsHTML() {
+  return G.dmReports.length ? '<span class="label">Reported direct messages</span>' + G.dmReports.map(r => `<div class="item open"><div>Reported <b>${esc(r.targetName)}</b> by ${esc(r.reporterName)}</div><div class="q">${esc(r.excerpt)}</div><div class="row"><button type="button" class="btn sm ghost" data-action="dmdismiss" data-id="${esc(r.id)}">Dismiss</button></div></div>`).join('') : '';
+}
+
+/* ---------- force-locked names ---------- */
+async function lockName(uid) {
+  const u = userOf(uid); if (!u || !isAdmin() || !actOn(u.role)) return;
+  const name = (document.getElementById('lock-' + uid).value || '').trim().replace(/\s+/g, ' ');
+  if (name.length < 2 || name.length > 40) return pop('Check the name', 'Use 2 to 40 characters.', 'bad');
+  try { await setDoc(doc(db, 'nameLocks', uid), { name, byName: G.me.username, at: serverTimestamp() }); document.getElementById('lock-' + uid).value = ''; lockKey = null; syncLocks(); pop('Name locked', u.username + ' is now locked as ' + name + '.'); }
+  catch (e) { pop('Could not lock', getErr(e), 'bad'); }
+}
+async function unlockName(uid) {
+  const u = userOf(uid); if (!u || !isAdmin() || !actOn(u.role)) return;
+  try { await deleteDoc(doc(db, 'nameLocks', uid)); pop('Unlocked', u.username + ' can set their own name again.'); }
+  catch (e) { pop('Could not unlock', getErr(e), 'bad'); }
 }
 function syncReal() {
   const want = isApproved() && (canSeeReal() || isMod());
@@ -525,7 +726,7 @@ function syncReal() {
   else if (!want && unsubReal) { unsubReal(); unsubReal = null; G.realNames = {}; }
 }
 function checkRealPrompt() {
-  if (M || !G.myRealLoaded || (G.myReal && !nameVoid(G.myReal)) || !G.me || G.me.status !== 'approved') return;
+  if (M || !G.myRealLoaded || (G.user && lockOf(G.user.uid)) || (G.myReal && !nameVoid(G.myReal)) || !G.me || G.me.status !== 'approved') return;
   openModal({ kind: 'realname', first: true, denied: !!(G.myReal && G.myReal.status === 'denied'), reset: !!(G.myReal && G.myReal.status !== 'denied') });
 }
 function syncMember() {
@@ -563,18 +764,20 @@ function syncAppeal() {
   else if (!want && unsubAppeal) { unsubAppeal(); unsubAppeal = null; G.myAppeal = null; }
 }
 function openReports() { return G.reports.filter(r => r.status === 'open'); }
+function pendingResets() { return G.resetReqs.filter(r => r.status === 'pending'); }
 function pendingReqs() { return G.warnReqs.filter(r => r.status === 'pending'); }
 function staffAlerts() {
   if (!G.ready.users) return;
-  const r = isMod() ? openReports().length : 0, p = isAdmin() ? pendingUsers().length : 0, q = isAdmin() ? pendingReqs().length : 0, ap = isAdmin() ? openAppeals().length : 0, nn = isMod() ? pendingNames().length : 0;
+  const r = isMod() ? openReports().length : 0, p = isAdmin() ? pendingUsers().length : 0, q = isAdmin() ? pendingReqs().length : 0, ap = isAdmin() ? openAppeals().length : 0, nn = isMod() ? pendingNames().length : 0, rs = isOwnerTier() ? pendingResets().length : 0;
   if (G.alertsInit) {
+    if (rs > G.prevResets) pop('Password reset request', 'A member asked for a password reset. Open Staff, then Password resets, to approve or deny it.');
     if (r > G.prevReports) pop('New report', 'A member reported a post. Open Staff, then Reports.');
     if (p > G.prevPending) pop('New application', 'Someone is waiting for approval. Open Staff, then Approvals.');
     if (q > G.prevReqs) pop('Warning request', 'A mod sent a warning request. Open Staff, then Warn requests.');
     if (nn > G.prevNames) pop('New name', 'A member set a name. Open Staff, then Names, to approve or deny it.');
     if (ap > G.prevAppeals) pop('New appeal', 'A banned member sent an appeal. Open Staff, then Appeals. It expires in 72 hours.');
   }
-  G.prevReports = r; G.prevPending = p; G.prevReqs = q; G.prevAppeals = ap; G.prevNames = nn; G.alertsInit = true;
+  G.prevReports = r; G.prevPending = p; G.prevReqs = q; G.prevAppeals = ap; G.prevNames = nn; G.prevResets = rs; G.alertsInit = true;
 }
 
 /* ---------- auth ---------- */
@@ -582,15 +785,17 @@ if (configured) {
   onAuthStateChanged(auth, user => {
     if (unsubMe) { unsubMe(); unsubMe = null; }
     if (unsubAppeal) { unsubAppeal(); unsubAppeal = null; } G.myAppeal = null;
+    if (unsubMyReset) { unsubMyReset(); unsubMyReset = null; } G.myReset = null;
     if (unsubMyReal) { unsubMyReal(); unsubMyReal = null; } G.myReal = null; G.myRealLoaded = false; G.realSkip = false;
     stopMember(); G.memberKey = null; G.user = user; G.me = null; G.meLoaded = false; G.err = null; G.purged = false;
     ui.view = 'home'; ui.section = null; ui.threadId = null; ui.composing = false;
-    if (!user) { render(); return; }
+    if (!user) { ui.resetting = false; render(); return; }
     unsubMe = onSnapshot(doc(db, 'users', user.uid), s => {
       G.meLoaded = true;
       G.me = s.exists() ? snapData(s) : null;
       syncMember(); syncAppeal(); checkRealPrompt(); softRender();
     }, e => { console.error(e); G.meLoaded = true; G.err = 'account'; render(); });
+    unsubMyReset = onSnapshot(doc(db, 'resetRequests', user.uid), s => { G.myReset = s.exists() ? snapData(s) : null; softRender(); }, () => {});
     unsubMyReal = onSnapshot(doc(db, 'realNames', user.uid), s => { G.myReal = s.exists() ? snapData(s) : null; G.myRealLoaded = true; checkRealPrompt(); softRender(); }, e => console.error('myRealName', e));
     render();
   });
@@ -625,7 +830,11 @@ async function doLogin(f) {
   const name = f.elements.name.value.trim(), pass = f.elements.pass.value;
   if (!name || !pass) return;
   ui.busy = true;
-  try { await signInWithEmailAndPassword(auth, emailFor(name), pass); }
+  try {
+    let email = emailFor(name);
+    try { const a = await getDoc(doc(db, 'aliases', name.toLowerCase())); if (a.exists() && a.data().email) email = a.data().email; } catch (e2) {}
+    await signInWithEmailAndPassword(auth, email, pass);
+  }
   catch (e) {
     const c = getErr(e);
     if (c === 'auth/too-many-requests') pop('Slow down', 'Too many tries. Wait a few minutes and try again.', 'bad');
@@ -641,6 +850,7 @@ function setupHTML() {
     <div class="box red"><span class="h2 bad">Firebase is not connected yet</span><span>Open index.html in a text editor and paste your Firebase web config where it says PASTE YOUR FIREBASE WEB CONFIG HERE. The README lists every step.</span></div></div></div>`;
 }
 function gateHTML() {
+  if (ui.mode === 'reset') return resetGateHTML();
   const login = ui.mode === 'login';
   return `<div class="gate bg gut" style="--bg-img:url('${BG_LOGIN}')"><div class="panel">
     <div class="lock"><span class="brand" style="cursor:default;font-size:30px">VEE-FORUMS</span><span class="desc">Log in or request an account to read and post.</span></div>
@@ -652,7 +862,7 @@ function gateHTML() {
       ${login ? '' : `<label class="l" for="f-pass2">Repeat password</label><input id="f-pass2" name="pass2" type="password" minlength="8" required autocomplete="new-password">
       <label class="l" for="f-reason">Why do you want to join?</label><textarea id="f-reason" name="reason" minlength="20" maxlength="500" required placeholder="Staff read this before approving you."></textarea>
       <div class="fine">Every account needs staff approval. You get a decision within 72 hours.</div>`}
-      <div class="row"><button class="btn" type="submit">${login ? 'Log in' : 'Send application'}</button></div>
+      <div class="row"><button class="btn" type="submit">${login ? 'Log in' : 'Send application'}</button>${login ? '<button type="button" class="btn sm ghost" data-action="mode" data-mode="reset">Forgot password?</button>' : ''}</div>
     </form></div></div>`;
 }
 function statusHTML(title, body, tone, bg, glitch) {
@@ -682,11 +892,13 @@ function shell(main) {
   const reportsN = isMod() ? openReports().length : 0;
   const adminN = isAdmin() ? pendingUsers().length + pendingReqs().length + openAppeals().length : 0;
   const namesN = isMod() ? pendingNames().length : 0;
-  const staffN = reportsN + adminN + namesN;
+  const staffN = reportsN + adminN + namesN + (isOwnerTier() ? pendingResets().length : 0);
   const nu = newestUser();
   const timeoutBanner = isTimedOut() ? `<div class="stripe">You are timed out until ${esc(stamp(timeoutMs()))}. You can read but not post, reply or bump.</div>` : '';
   return `<header class="top"><div class="gut"><div class="in"><button type="button" class="brand" data-action="home">VEE-FORUMS</button>
-    <div class="who"><button type="button" class="me" data-action="profile" aria-label="Edit your profile">${av(G.user.uid, 30)}<span>${esc(G.me.username)}</span>${badge(G.me.role)}</button>
+    <div class="who"><button type="button" class="me" data-action="profile" aria-label="Edit your profile">${av(G.user.uid, 30)}<span>${esc(G.me.username)}</span>${lvTag(G.user.uid)}${badge(G.me.role)}</button>
+    <button type="button" class="ic" data-action="inbox" aria-label="Direct messages" title="Messages" ${ui.view === 'inbox' || ui.view === 'convo' ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="miter" stroke-linecap="square" aria-hidden="true"><path d="M3 5h18v14H3zM3 5l9 8 9-8"/></svg>${unreadConvos().length ? `<span class="cnt">${unreadConvos().length}</span>` : ''}</button>
+    <button type="button" class="ic" data-action="alerts" aria-label="Notifications" title="Notifications" ${ui.view === 'alerts' ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="miter" stroke-linecap="square" aria-hidden="true"><path d="M12 3v2M6 17v-6l2-4h8l2 4v6l2 2H4zM10 21h4"/></svg>${alertList().length ? `<span class="cnt">${alertList().length}</span>` : ''}</button>
     <button type="button" class="btn sm ghost" data-action="logout">Log out</button></div></div>
     <nav class="boards" aria-label="Boards"><button type="button" class="bl" data-action="home" ${ui.view === 'home' || ui.view === 'section' || ui.view === 'thread' ? 'aria-current="page"' : ''}>Home</button>
     <span class="sep">/</span><button type="button" class="bl" data-action="users" ${ui.view === 'users' ? 'aria-current="page"' : ''}>Users</button>
@@ -806,7 +1018,8 @@ function userProfileHTML() {
   const tl = threads.slice(0, 10).map(t => `<button type="button" class="item" data-action="open" data-id="${t.id}"><div class="row"><span class="h2">${esc(t.title)}</span><span class="tag dim">No.${esc(t.no)}</span><span class="fine">${esc(secById(t.section) ? secById(t.section).name : '')} · ${t.replyCount} ${t.replyCount === 1 ? 'reply' : 'replies'} · ${ago(ms(t.createdAt))}</span></div></button>`).join('');
   const rl = reps.slice(0, 10).map(r => `<button type="button" class="item" data-action="openreply" data-id="${esc(r.threadId)}" data-no="${esc(r.no)}"><div class="row"><span class="tag dim">No.${esc(r.no)}</span><span class="fine">in ${esc(r.threadTitle)} · ${ago(ms(r.createdAt))}</span></div><div class="q">${emoText(esc((r.text || '').slice(0, 200)))}</div></button>`).join('');
   return back + `<div class="form" style="max-width:none"><div class="row">${av(uid, 96)}<div><div style="font-size:30px">${nameHTML(uid)}</div><div class="desc">Joined ${dateStr(ms(u.createdAt))}</div></div></div>
-    ${uid === G.user.uid ? '<div class="row"><button type="button" class="btn sm ghost" data-action="profile">Edit your profile</button></div>' : ''}</div>
+    ${uid === G.user.uid ? '<div class="row"><button type="button" class="btn sm ghost" data-action="profile">Edit your profile</button></div>' : `<div class="row"><button type="button" class="btn sm" data-action="inbox" data-to="${esc(u.username)}">&#9993; Send message</button></div>`}</div>
+    ${astroStatsHTML(uid)}
     <div class="stats">${stat('Rank', esc(ROLE_LABEL[u.role] || 'MEMBER'))}${stat('Status', esc(state))}${stat('Threads', threads.length)}${stat('Replies', repN)}${stat('Total posts', P.loading ? '...' : threads.length + reps.length)}${stat('Replies received', recvd)}${stat('Bumps on threads', bumps)}</div>
     <span class="label">Newest threads</span>${tl || '<div class="empty">No threads this month.</div>'}
     <span class="label">Newest replies</span>${P.error ? `<div class="empty">Could not load replies (${esc(P.error)}).</div>` : P.loading ? '<div class="empty">Loading replies...</div>' : (rl || '<div class="empty">No replies this month.</div>')}
@@ -816,13 +1029,18 @@ function mySettingsHTML() {
   const cur = getTheme();
   return `<h1 class="h1">Settings</h1><div class="form"><span class="label">Theme</span>
     <div class="themes">${THEMES.map(t => `<button type="button" class="btn sm ${cur === t[0] ? '' : 'ghost'}" data-action="theme" data-t="${t[0]}" aria-pressed="${cur === t[0]}">${t[1]}</button>`).join('')}</div>
+    <span class="label">Custom colour wheel</span><div class="wheel" id="wheel" role="img" aria-label="Colour wheel. Click or drag to pick a theme colour."></div>
+    <span class="label">Theme background</span>${imgPicker('bg')}
+    <div class="row"><button type="button" class="btn sm" data-action="savebg">Use this background</button>${store('vee-bg') ? '<button type="button" class="btn sm ghost" data-action="clearbg">Remove background</button>' : ''}</div>
     <div class="fine">Saved on this device only.</div>
     <div class="row"><button type="button" class="btn sm ghost" data-action="profile">Edit your profile</button></div></div>`;
 }
 function profileHTML() {
   const u = G.me;
   return `<h1 class="h1">Your profile</h1><div class="form"><div class="row">${av(u.id, 96)}<div><div style="font-size:30px">${esc(u.username)} ${badge(u.role)}</div><div class="desc">Joined ${dateStr(ms(u.createdAt))}</div></div></div>
-    <div class="row"><span>Your name: ${G.myReal && !nameVoid(G.myReal) ? esc(G.myReal.name) : 'not set'}${G.myReal && G.myReal.status === 'pending' ? ' (waiting for mod review)' : ''}</span><button type="button" class="btn sm ghost" data-action="editreal">${G.myReal ? 'Change name' : 'Add name'}</button></div>
+    ${astroStatsHTML(u.id)}
+    ${lockOf(u.id) ? `<div class="warn">An admin locked your name as ${esc(lockOf(u.id))}.</div>` : ''}
+    <div class="row" ${lockOf(u.id) ? 'hidden' : ''}><span>Your name: ${G.myReal && !nameVoid(G.myReal) ? esc(G.myReal.name) : 'not set'}${G.myReal && G.myReal.status === 'pending' ? ' (waiting for mod review)' : ''}</span><button type="button" class="btn sm ghost" data-action="editreal">${G.myReal ? 'Change name' : 'Add name'}</button></div>
     <div class="fine">${G.settings.showRealNames ? 'Everyone can see this when they hover over your username.' : 'Only admins can see this when they hover over your username.'}</div>
     <span class="label">Profile picture</span>${imgPicker('pfp')}
       <div class="row"><button type="button" class="btn sm" data-action="savepfp">Save picture</button></div>
@@ -840,7 +1058,7 @@ function rulesHTML() {
 
 /* ---- staff ---- */
 function staffTabs() {
-  const tabs = [['reports', 'Reports', true, isMod() ? openReports().length : 0], ['requests', 'Warn requests', isAdmin(), isAdmin() ? pendingReqs().length : 0], ['approvals', 'Approvals', isAdmin(), isAdmin() ? pendingUsers().length : 0], ['names', 'Names', true, isMod() ? pendingNames().length : 0], ['members', 'Members', true, 0], ['appeals', 'Appeals', isAdmin(), isAdmin() ? openAppeals().length : 0], ['filter', 'Word filter', isAdmin(), 0], ['settings', 'Settings', isAdmin(), 0], ['boards', 'Boards', true, 0], ['log', 'Mod log', true, 0]];
+  const tabs = [['reports', 'Reports', true, isMod() ? openReports().length : 0], ['requests', 'Warn requests', isAdmin(), isAdmin() ? pendingReqs().length : 0], ['approvals', 'Approvals', isAdmin(), isAdmin() ? pendingUsers().length : 0], ['resets', 'Password resets', isOwnerTier(), isOwnerTier() ? pendingResets().length : 0], ['names', 'Names', true, isMod() ? pendingNames().length : 0], ['members', 'Members', true, 0], ['appeals', 'Appeals', isAdmin(), isAdmin() ? openAppeals().length : 0], ['filter', 'Word filter', isAdmin(), 0], ['settings', 'Settings', isAdmin(), 0], ['boards', 'Boards', true, 0], ['log', 'Mod log', true, 0]];
   return `<div class="subtabs">${tabs.filter(t => t[2]).map(t => `<button type="button" class="btn sm ${ui.staffTab === t[0] ? '' : 'ghost'}" data-action="stafftab" data-tab="${t[0]}" aria-pressed="${ui.staffTab === t[0]}">${t[1]}${t[3] ? ' (' + t[3] + ')' : ''}</button>`).join('')}</div>`;
 }
 function reportsHTML() {
@@ -852,7 +1070,7 @@ function reportsHTML() {
       <div>Reported <b style="font-weight:400">${esc(r.targetName)}</b> by ${esc(r.reporterName)}</div>${r.excerpt ? `<div class="q">${esc(r.excerpt)}</div>` : ''}${r.details ? `<div class="fine">Reporter note: ${esc(r.details)}</div>` : ''}
       ${live ? `<div class="row">${gone ? '<span class="fine">Post is already gone.</span>' : `<button type="button" class="btn sm ghost" data-action="open" data-id="${esc(r.threadId)}">View thread</button><button type="button" class="btn sm danger" data-action="reviewreport" data-id="${r.id}">Review and delete</button>`}<button type="button" class="btn sm ghost" data-action="dismissreport" data-id="${r.id}">Dismiss</button></div>` : `<div class="fine">${esc(r.outcome || '')} · by ${esc(r.handledByName || '')}</div>`}</div>`;
   };
-  return `<span class="label">${open.length} open reports</span>${open.length ? open.map(card).join('') : '<div class="empty">No open reports.</div>'}${done.length ? `<span class="label">Recently handled</span>${done.map(card).join('')}` : ''}`;
+  return dmReportsHTML() + `<span class="label">${open.length} open reports</span>${open.length ? open.map(card).join('') : '<div class="empty">No open reports.</div>'}${done.length ? `<span class="label">Recently handled</span>${done.map(card).join('')}` : ''}`;
 }
 function requestsHTML() {
   const p = pendingReqs(), done = G.warnReqs.filter(r => r.status !== 'pending').slice(0, 15);
@@ -903,7 +1121,7 @@ function membersHTML() {
         ${isAdmin() && timed ? `<button type="button" class="btn sm ghost" data-action="untimeout" data-uid="${u.id}">Remove timeout</button>` : ''}
         ${isAdmin() ? (u.status === 'banned' ? `<button type="button" class="btn sm ghost" data-action="editban" data-uid="${u.id}">Edit ban reason</button><button type="button" class="btn sm ghost" data-action="unban" data-uid="${u.id}">Unban</button>` :`<button type="button" class="btn sm danger" data-action="ban" data-uid="${u.id}">Ban</button>`) : ''}
         ${isOwnerTier() && u.status === 'approved' ? `<select id="role-${u.id}" aria-label="Role">${['user', 'mod', 'admin', 'coowner'].map(r => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${r === 'user' ? 'Member' : r === 'coowner' ? 'Co-owner' : r[0].toUpperCase() + r.slice(1)}</option>`).join('')}</select><button type="button" class="btn sm" data-action="setrole" data-uid="${u.id}">Set rank</button><button type="button" class="btn sm danger" data-action="warnnow" data-uid="${u.id}">Warn</button>` : ''}
-      </div>` : '<div class="fine">Equal or higher rank. You cannot act on this member.</div>'}</div>`;
+      </div>${isAdmin() ? `<div class="row"><input id="lock-${u.id}" type="text" maxlength="40" placeholder="Force a name" aria-label="Name to lock" style="background:var(--bg);border:2px solid var(--line);padding:2px 8px"><button type="button" class="btn sm" data-action="lockname" data-uid="${u.id}">Lock name</button>${lockOf(u.id) ? `<span class="fine">Locked: ${esc(lockOf(u.id))}</span><button type="button" class="btn sm ghost" data-action="unlockname" data-uid="${u.id}">Unlock</button>` : ''}</div>` : ''}` : '<div class="fine">Equal or higher rank. You cannot act on this member.</div>'}</div>`;
   }).join('')}</div>`;
 }
 function appealsHTML() {
@@ -951,19 +1169,104 @@ function boardsHTML() {
 function logHTML() {
   return `<span class="label">Latest staff actions</span>${G.modLog.length ? `<div class="list">${G.modLog.map(l => `<div class="item"><div class="row"><span class="tag dim">${esc(l.type.toUpperCase())}</span><span>${esc(l.byName)} → ${esc(l.targetName || '')}</span><span class="fine">${ago(ms(l.createdAt))}</span></div>${l.rule ? `<div class="fine">Rule: ${esc(ruleName(l.rule))}${l.postNo ? ' · post No.' + esc(l.postNo) : ''}</div>` : ''}${l.detail ? `<div class="fine">${esc(l.detail)}</div>` : ''}${l.note ? `<div class="fine">Note: ${esc(l.note)}</div>` : ''}</div>`).join('')}</div>` : '<div class="empty">No actions yet.</div>'}`;
 }
+/* ---------- password reset (free: makes a new login, owner moves the profile onto it) ---------- */
+let unsubMyReset = null;
+ui.resetting = false;
+function resetsHTML() {
+  const p = pendingResets(), done = G.resetReqs.filter(r => r.status !== 'pending').slice(0, 15);
+  const card = r => {
+    const live = r.status === 'pending';
+    const old = Object.values(G.users).find(u => u.usernameLower === r.usernameLower && u.id !== r.id);
+    const rn = old ? realOf(old.id) : '';
+    const blocked = !old || rk(old.role) > myRank();
+    return `<div class="item ${live ? 'open' : ''}"><div class="row"><span class="h2">${esc(r.username)}</span>${rn ? `<span class="fine">(${esc(rn)})</span>` : ''}${old ? `<span class="tag dim">${esc((ROLE_LABEL[old.role] || 'MEMBER'))}</span>` : ''}<span class="fine">asked ${ago(ms(r.createdAt))}</span>${live ? '' : `<span class="tag dim">${esc(String(r.status).toUpperCase())}</span>`}</div>
+      ${live && !old ? '<div class="bad">No member has this name. Deny it.</div>' : ''}${live && old && blocked ? '<div class="bad">Only an owner can reset this account.</div>' : ''}
+      ${live ? `<div class="row"><button type="button" class="btn sm" data-action="resetyes" data-uid="${r.id}" ${blocked ? 'disabled' : ''}>Approve</button><button type="button" class="btn sm danger" data-action="resetno" data-uid="${r.id}">Deny</button></div>` : `<div class="fine">${esc(r.handledByName ? 'by ' + r.handledByName : '')}</div>`}</div>`;
+  };
+  return `<span class="label">${p.length} waiting for a password reset</span><div class="fine">Only approve if you checked it is really them. They picked the new password themselves and you cannot see it. Approving moves their profile onto the new login and logs them in.</div>${p.length ? p.map(card).join('') : '<div class="empty">No reset requests.</div>'}${done.length ? `<span class="label">Recently handled</span>${done.map(card).join('')}` : ''}`;
+}
+async function decideReset(newUid, approve) {
+  const r = G.resetReqs.find(x => x.id === newUid);
+  if (!r || r.status !== 'pending' || !isOwnerTier() || ui.busy) return;
+  ui.busy = true;
+  try {
+    if (!approve) {
+      await updateDoc(doc(db, 'resetRequests', newUid), { status: 'denied', handledBy: G.user.uid, handledByName: G.me.username, handledAt: serverTimestamp() });
+      pop('Denied', 'The reset request was denied.');
+    } else {
+      const old = Object.values(G.users).find(u => u.usernameLower === r.usernameLower && u.id !== newUid);
+      if (!old) { pop('No such member', 'No member has the name ' + r.username + '. Deny this request.', 'bad'); ui.busy = false; return; }
+      if (rk(old.role) > myRank()) { pop('Not allowed', 'Only an owner can reset this account.', 'bad'); ui.busy = false; return; }
+      const b = writeBatch(db);
+      const { id: _a, ...u } = old;
+      b.set(doc(db, 'users', newUid), u);
+      const rn = G.realNames[old.id];
+      if (rn) { const { id: _b, ...rd } = rn; b.set(doc(db, 'realNames', newUid), rd); b.delete(doc(db, 'realNames', old.id)); }
+      const lk = G.locks[old.id];
+      if (lk) { const { id: _c, ...ld } = lk; b.set(doc(db, 'nameLocks', newUid), ld); b.delete(doc(db, 'nameLocks', old.id)); }
+      b.set(doc(db, 'aliases', old.usernameLower), { email: r.email, uid: newUid, updatedAt: serverTimestamp() });
+      b.delete(doc(db, 'users', old.id));
+      b.update(doc(db, 'resetRequests', newUid), { status: 'approved', handledBy: G.user.uid, handledByName: G.me.username, handledAt: serverTimestamp() });
+      await b.commit();
+      pop('Password changed', old.username + ' is on the new password now and gets logged in if their page is still open.');
+    }
+  } catch (e) { pop('Could not do that', 'Something went wrong (' + getErr(e) + '). The Firestore rules from the setup file may be missing.', 'bad'); }
+  ui.busy = false;
+}
+async function doResetRequest(f) {
+  const name = f.elements.name.value.trim(), pass = f.elements.pass.value, pass2 = f.elements.pass2.value;
+  if (!/^[A-Za-z0-9_-]{3,16}$/.test(name)) return pop('Invalid name', 'Type your username.', 'bad');
+  if (pass.length < 8) return pop('Weak password', 'Use at least 8 characters.', 'bad');
+  if (pass !== pass2) return pop('Passwords differ', 'The two passwords do not match.', 'bad');
+  if (ui.busy) return;
+  ui.busy = true; ui.resetting = true;
+  const email = name.toLowerCase() + '.r' + Math.random().toString(36).slice(2, 8) + EMAIL_DOMAIN;
+  let cred = null;
+  try {
+    cred = await createUserWithEmailAndPassword(auth, email, pass);
+    await setDoc(doc(db, 'resetRequests', cred.user.uid), { username: name, usernameLower: name.toLowerCase(), email, status: 'pending', createdAt: serverTimestamp() });
+  } catch (e) {
+    ui.resetting = false;
+    const c = getErr(e);
+    if (cred) { try { await signOut(auth); } catch (e2) {} }
+    if (c === 'auth/network-request-failed') pop('No connection', 'Check your internet and try again.', 'bad');
+    else pop('Could not send', 'Something went wrong (' + c + '). Ask an owner to check the setup.', 'bad');
+  }
+  ui.busy = false;
+}
+function resetWaitHTML() {
+  const r = G.myReset, denied = r && r.status === 'denied';
+  return `<div class="gate bg gut" style="--bg-img:url('${BG_LOGIN}')"><div class="panel"><div class="lock"><span class="brand" style="cursor:default;font-size:30px">VEE-FORUMS</span><span class="desc">Password reset</span></div>
+    <div class="box ${denied ? 'red' : 'gold'}"><span class="h2 ${denied ? 'bad' : 'warn'}">${denied ? 'Reset denied' : 'Waiting for an owner'}</span>
+    <span>${denied ? 'An owner did not approve it. Your old password still works.' : 'An owner or co-owner was notified. When they approve, your profile moves to the new password and you are logged in automatically.'}</span>
+    ${denied ? '' : '<span class="fine">Keep this page open, or come back later and log in with the new password after they approve. Until then your old password still works.</span>'}</div>
+    <div class="row"><button type="button" class="btn sm ghost" data-action="resetcancel">${denied ? 'Back to log in' : 'Cancel request'}</button></div></div></div>`;
+}
+function resetGateHTML() {
+  return `<div class="gate bg gut" style="--bg-img:url('${BG_LOGIN}')"><div class="panel"><div class="lock"><span class="brand" style="cursor:default;font-size:30px">VEE-FORUMS</span><span class="desc">Reset your password</span></div>
+    <form class="form" data-form="resetreq" autocomplete="off">
+      <label class="l" for="f-name">Username</label><input id="f-name" name="name" type="text" maxlength="16" required autocomplete="username">
+      <label class="l" for="f-pass">New password</label><input id="f-pass" name="pass" type="password" minlength="8" required autocomplete="new-password" placeholder="At least 8 characters">
+      <label class="l" for="f-pass2">Repeat new password</label><input id="f-pass2" name="pass2" type="password" minlength="8" required autocomplete="new-password">
+      <div class="fine">An owner has to approve this. Your old password keeps working until then.</div>
+      <div class="row"><button class="btn" type="submit">Ask for reset</button><button type="button" class="btn sm ghost" data-action="mode" data-mode="login">Back to log in</button></div></form></div></div>`;
+}
+
 function staffHTML() {
   if (!isMod()) { ui.view = 'home'; return homeHTML(); }
   if (ui.staffTab === 'requests' && !isAdmin()) ui.staffTab = 'reports';
   if (ui.staffTab === 'approvals' && !isAdmin()) ui.staffTab = 'reports';
+  if (ui.staffTab === 'resets' && !isOwnerTier()) ui.staffTab = 'reports';
   if ((ui.staffTab === 'appeals' || ui.staffTab === 'filter' || ui.staffTab === 'settings') && !isAdmin()) ui.staffTab = 'reports';
-  const body = { reports: reportsHTML, names: namesHTML, requests: requestsHTML, approvals: approvalsHTML, members: membersHTML, boards: boardsHTML, appeals: appealsHTML, filter: filterHTML, settings: settingsHTML, log: logHTML }[ui.staffTab]();
+  const body = { reports: reportsHTML, names: namesHTML, requests: requestsHTML, approvals: approvalsHTML, resets: resetsHTML, members: membersHTML, boards: boardsHTML, appeals: appealsHTML, filter: filterHTML, settings: settingsHTML, log: logHTML }[ui.staffTab]();
   return `<h1 class="h1">Staff</h1>${staffTabs()}${isAdmin() ? `<div class="row"><button type="button" class="btn sm ghost" data-action="purge">Clean up old data</button><span class="fine">This also runs by itself when an admin opens the site. It removes last month's posts, threads past the newest ${MAX_THREADS}, and finished reports and requests older than 30 days.</span></div>` : ''}${body}`;
 }
 
 function render(keepPending) {
-  if (!keepPending) { pending.post = null; pending.reply = null; pending.pfp = null; }
+  if (!keepPending) { pending.post = null; pending.reply = null; pending.pfp = null; pending.dm = null; pending.bg = null; }
   if (!configured) { $app.innerHTML = setupHTML(); return; }
   if (!G.user) { $app.innerHTML = gateHTML(); return; }
+  if (G.user && !G.me && (ui.resetting || G.myReset)) { $app.innerHTML = resetWaitHTML(); return; }
   if (G.err === 'account') { $app.innerHTML = statusHTML('Could not load your account', '<span>Check your internet and reload the page.</span>', 'bad'); return; }
   if (!G.meLoaded) { $app.innerHTML = '<div class="gate gut"><div class="empty">Loading...</div></div>'; return; }
   if (!G.me) { $app.innerHTML = statusHTML('Finishing your account', '<span>Your login exists but your profile was not created. Log out and request the account again, or ask an admin.</span>', 'bad'); return; }
@@ -971,8 +1274,13 @@ function render(keepPending) {
   if (G.me.status === 'denied') { $app.innerHTML = statusHTML('Application not approved', '<span>Staff did not approve this account. You cannot post or read the forums.</span>', 'bad'); return; }
   if (G.me.status === 'banned') { $app.innerHTML = statusHTML('Account banned', '<span>This account was banned for breaking the rules.</span>' + (G.me.banReason ? `<span>Reason: ${esc(G.me.banReason)}</span>` : '') + appealHTML(), 'bad', BG_BAN, true); return; }
   ensureReplies();
+  ensureMsgs();
+  baselineSeen();
   let main;
   switch (ui.view) {
+    case 'inbox': main = inboxHTML(); break;
+    case 'convo': main = convoHTML(); break;
+    case 'alerts': main = alertsHTML(); break;
     case 'userprofile': main = userProfileHTML(); break;
     case 'mysettings': main = mySettingsHTML(); break;
     case 'users': main = usersHTML(); break;
@@ -989,7 +1297,7 @@ function softRender() {
   // Never re-render while ANY text field on the page holds a draft (not only the focused one),
   // otherwise switching tabs/clicking away wipes what was typed.
   const typing = [...$app.querySelectorAll('textarea, input[type=text], input[type=password]')].some(el => !el.disabled && el.value && el.value.trim());
-  if (typing || pending.post || pending.reply || pending.pfp || M || document.querySelector('.emopanel:not([hidden])')) return;
+  if (typing || pending.post || pending.reply || pending.pfp || pending.dm || pending.bg || M || document.querySelector('.emopanel:not([hidden])')) return;
   render(true);
 }
 function go(view, sec) { ui.view = view; if (sec !== undefined) ui.section = sec; ui.composing = false; render(); window.scrollTo(0, 0); }
@@ -1487,6 +1795,24 @@ document.addEventListener('click', async e => {
     case 'home': go('home', null); break;
     case 'section': go('section', d.id); break;
     case 'users': go('users'); break;
+    case 'inbox': ui.dmTo = d.to || ''; go('inbox'); break;
+    case 'convo': openConvo(d.id); break;
+    case 'alerts': go('alerts'); break;
+    case 'bbcode': {
+      const ta = document.getElementById('dm-text'), x = ta.selectionStart, y = ta.selectionEnd, open = '[' + d.tag + ']';
+      ta.setRangeText(open + ta.value.slice(x, y) + '[/' + d.tag + ']', x, y); ta.focus();
+      ta.selectionStart = ta.selectionEnd = x + open.length + (y - x); break;
+    }
+    case 'dmreport': reportDM(d.id); break;
+    case 'dmdismiss': try { await deleteDoc(doc(db, 'dmReports', d.id)); } catch (err) { pop('Could not dismiss', getErr(err), 'bad'); } break;
+    case 'lockname': lockName(d.uid); break;
+    case 'unlockname': unlockName(d.uid); break;
+    case 'savebg': {
+      if (!pending.bg) { pop('No image', 'Pick an image first.', 'bad'); break; }
+      if (!store('vee-bg', pending.bg)) { pop('Too big', 'This browser could not save that image. Try a smaller one.', 'bad'); break; }
+      pending.bg = null; applyBg(); render(); break;
+    }
+    case 'clearbg': store('vee-bg', null); applyBg(); render(); break;
     case 'profile': go('profile'); break;
     case 'mysettings': go('mysettings'); break;
     case 'theme': try { localStorage.setItem('vee-theme', d.t); } catch (err) {} applyTheme(d.t); render(); break;
@@ -1559,6 +1885,10 @@ document.addEventListener('click', async e => {
     case 'nameno': decideName(d.uid, false); break;
     case 'editreal': openModal({ kind: 'realname', first: false }); break;
     case 'skipreal': closeModal(); break;
+    case 'resetgo': ui.staffTab = 'resets'; go('staff'); break;
+    case 'resetyes': decideReset(d.uid, true); break;
+    case 'resetno': decideReset(d.uid, false); break;
+    case 'resetcancel': ui.mode = 'login'; ui.resetting = false; try { if (G.user) await deleteDoc(doc(db, 'resetRequests', G.user.uid)); } catch (err) {} try { await signOut(auth); } catch (err) {} break;
     case 'togglereal': toggleReal(); break;
     case 'resetnames': resetNames(); break;
     case 'purge': try { const n = (await purgeOld()) + (await tidy()); pop('Cleaned up', n + (n === 1 ? ' old item was' : ' old items were') + ' removed.'); } catch (err) { pop('Could not clean up', getErr(err), 'bad'); } break;
@@ -1589,6 +1919,7 @@ document.addEventListener('submit', e => {
   const k = f.dataset.form;
   if (k === 'login') doLogin(f);
   else if (k === 'signup') doSignup(f);
+  else if (k === 'resetreq') doResetRequest(f);
   else if (k === 'post') doNewPost();
   else if (k === 'reply') doReply();
   else if (k === 'report') submitReport();
@@ -1602,6 +1933,8 @@ document.addEventListener('submit', e => {
   else if (k === 'appeal') doAppeal();
   else if (k === 'filter') saveFilter();
   else if (k === 'realname') saveRealName();
+  else if (k === 'dmnew') sendDM(true);
+  else if (k === 'dmreply') sendDM(false);
 });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.closest && e.target.closest('.emosearch')) { e.preventDefault(); return; } if (e.key === 'Escape') { if (M && M.kind === 'realname' && M.first) return; if (M) closeModal(); else if (queue.length) closePop(); } });
 document.addEventListener('input', e => { const s = e.target.closest && e.target.closest('.emosearch'); if (s) renderEmoGrid(s.dataset.target, s.value); });
@@ -1615,6 +1948,12 @@ setInterval(() => {
   if (!wipeReloaded && nextWipeMs() - Date.now() <= 0) { wipeReloaded = true; setTimeout(() => location.reload(), 5000); }
 }, 1000);
 
+document.addEventListener('pointerdown', e => {
+  const w = e.target.closest && e.target.closest('#wheel'); if (!w) return;
+  pickHue(e, w);
+  const move = ev => pickHue(ev, w), up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); render(); };
+  addEventListener('pointermove', move); addEventListener('pointerup', up);
+});
 loadEmojis();
 render();
 </script>
